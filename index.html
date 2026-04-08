@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<title>Chat Publik Nested ala Facebook</title>
+<style>
+  body { font-family: sans-serif; max-width: 700px; margin: auto; padding: 20px; }
+  #chat { border: 1px solid #ccc; height: 500px; overflow-y: scroll; padding: 10px; }
+  .message { margin-bottom: 10px; padding: 5px; border-left: 4px solid transparent; }
+  .msg-header { font-weight: bold; }
+  .msg-text { margin: 2px 0; }
+  .action-btn { font-size: 0.8em; color: blue; cursor: pointer; margin-left: 10px; }
+  .reply { margin-left: 20px; border-left: 2px solid #ccc; padding-left: 5px; }
+</style>
+</head>
+<body>
+
+<h2>Chat Publik Nested Realtime (Facebook Style)</h2>
+<div>
+  <input type="text" id="nameInput" placeholder="Nama" />
+</div>
+<div id="chat"></div>
+<div style="margin-top:10px;">
+  <input type="text" id="msgInput" placeholder="Tulis pesan..." />
+  <button onclick="sendMessage()">Kirim</button>
+</div>
+
+<!-- Firebase SDK -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+
+<script>
+  // ⚡ Ganti dengan config Firebase kamu
+  const firebaseConfig = {
+  apiKey: "AIzaSyDFKC5jU_xmRZ3QhB9yDhxJzHpFL3eYxro",
+  authDomain: "makcek-ngobrol.firebaseapp.com",
+  projectId: "makcek-ngobrol",
+  storageBucket: "makcek-ngobrol.firebasestorage.app",
+  messagingSenderId: "178172356647",
+  appId: "1:178172356647:web:749b23412c15e11c65c602",
+  measurementId: "G-B54PN92FD4"
+};
+
+  firebase.initializeApp(firebaseConfig);
+  const db = firebase.firestore();
+  const chatRef = db.collection("chatMessages");
+  const chatDiv = document.getElementById('chat');
+  const userColors = {};
+
+  function getColorForUser(name) {
+    if (!userColors[name]) {
+      const letters = '0123456789ABCDEF';
+      let color = '#';
+      for (let i=0; i<6; i++) color += letters[Math.floor(Math.random()*16)];
+      userColors[name] = color;
+    }
+    return userColors[name];
+  }
+
+  // Render tree recursively
+  function renderMessages(messages, parentId = null, parentDiv = chatDiv) {
+    messages
+      .filter(msg => msg.parentId === parentId)
+      .sort((a,b) => a.timestamp?.seconds - b.timestamp?.seconds)
+      .forEach(msg => {
+        const div = document.createElement('div');
+        div.className = 'message';
+        if(parentId) div.classList.add('reply');
+        div.style.borderLeftColor = getColorForUser(msg.name);
+        div.dataset.id = msg.id;
+
+        const currentUser = document.getElementById('nameInput').value.trim() || "Anon";
+
+        let actions = `<span class="action-btn" onclick="replyTo('${msg.id}', '${msg.name}')">Reply</span>`;
+        if (msg.name === currentUser) {
+          actions += `<span class="action-btn" onclick="editMessage('${msg.id}', '${msg.text.replace(/'/g,"\\'")}')">Edit</span>`;
+          actions += `<span class="action-btn" onclick="deleteMessage('${msg.id}')">Hapus</span>`;
+        }
+
+        div.innerHTML = `
+          <div class="msg-header">${msg.name} <span style="font-size:0.8em;color:#666;">${new Date(msg.timestamp?.seconds*1000 || Date.now()).toLocaleTimeString()}</span></div>
+          <div class="msg-text">${msg.text}</div>
+          ${actions}
+        `;
+
+        parentDiv.appendChild(div);
+
+        // Recursive render replies
+        renderMessages(messages, msg.id, div);
+      });
+  }
+
+  // Realtime listener
+  chatRef.onSnapshot(snapshot => {
+    const messages = snapshot.docs.map(doc => ({id: doc.id, ...doc.data()}));
+    chatDiv.innerHTML = '';
+    renderMessages(messages);
+    chatDiv.scrollTop = chatDiv.scrollHeight; // scroll otomatis
+  });
+
+  let replyToId = null;
+
+  function replyTo(id, name) {
+    const input = document.getElementById('msgInput');
+    replyToId = id;
+    input.placeholder = `Reply ke ${name}...`;
+    input.focus();
+  }
+
+  function sendMessage() {
+    const name = document.getElementById('nameInput').value.trim() || "Anon";
+    const text = document.getElementById('msgInput').value.trim();
+    if (!text) return;
+
+    chatRef.add({
+      name,
+      text,
+      timestamp: firebase.firestore.FieldValue.serverTimestamp(),
+      parentId: replyToId || null
+    });
+
+    replyToId = null;
+    document.getElementById('msgInput').value = '';
+    document.getElementById('msgInput').placeholder = "Tulis pesan...";
+  }
+
+  function editMessage(id, oldText) {
+    const newText = prompt("Edit pesan:", oldText);
+    if (newText !== null && newText.trim() !== "") {
+      chatRef.doc(id).update({ text: newText.trim() });
+    }
+  }
+
+  function deleteMessage(id) {
+    if (confirm("Hapus pesan ini beserta semua reply-nya?")) {
+      // Hapus dokumen dan semua nested reply
+      deleteMessageRecursive(id);
+    }
+  }
+
+  async function deleteMessageRecursive(id) {
+    const snapshot = await chatRef.where("parentId", "==", id).get();
+    for(const doc of snapshot.docs) {
+      await deleteMessageRecursive(doc.id);
+    }
+    await chatRef.doc(id).delete();
+  }
+</script>
+
+</body>
+</html>
